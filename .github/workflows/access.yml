@@ -1,0 +1,93 @@
+name: 作品集访问管理
+run-name: 访客访问 · ${{ inputs.mode }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 选择访客访问状态
+        required: true
+        type: choice
+        options:
+          - 关闭
+          - 开放
+
+permissions: {}
+concurrency:
+  group: gallery-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      actions: write
+    steps:
+      - name: Read the private gallery only for an open site
+        if: inputs.mode == '开放'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/robotics-motion-gallery
+          ref: main
+          path: gallery
+          ssh-key: ${{ secrets.GALLERY_SOURCE_KEY }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Build the selected view
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          SHARE: ${{ secrets.GALLERY_SLUG }}
+        run: |
+          set -eu
+          [[ "$SHARE" =~ ^[a-f0-9]{36}$ ]]
+          target="public/view/$SHARE"
+          mkdir -p "$target"
+          cat >public/index.html <<'HTML'
+          <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="robots" content="noindex,nofollow">
+          <meta name="viewport" content="width=device-width,initial-scale=1"><title>作品集</title>
+          <style>body{font-family:system-ui;background:#f3f7f7;color:#152c34;text-align:center;padding:18vh 1em}p{color:#48616b}button{padding:.75em 1.5em;color:white;background:#006c62;border:0;border-radius:.7em;font-size:1rem;cursor:pointer}</style>
+          <main><h1>作品集暂未开放</h1><p>如已收到开放通知，请使用完整的分享链接访问。</p>
+          <button onclick="location.replace(location.pathname+'?t='+Date.now()+location.hash)">重新访问</button></main></html>
+          HTML
+          cp public/index.html public/404.html
+          printf 'User-agent: *
+Disallow: /
+' > public/robots.txt
+          if [[ "$MODE" == '开放' ]]; then
+            cp -R gallery/site/. "$target/"
+            cp -R gallery/content/videos "$target/videos"
+            test "$(find "$target/videos" -type f -name '*.mp4' | wc -l)" -eq 44
+            test -z "$(find public -type l -print -quit)"
+            test -s "$target/catalog.json"
+            echo '{"open":true}' > "$target/state.json"
+          else
+            cp public/index.html "$target/index.html"
+            echo '{"open":false}' > "$target/state.json"
+          fi
+      - name: Create the Pages archive without listing private paths
+        run: tar --directory public --hard-dereference --exclude='.[^/]*' -cf "$RUNNER_TEMP/artifact.tar" .
+      - name: Package the site
+        id: upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - name: Publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Remove temporary deployment archive
+        if: always() && steps.upload.outputs.artifact-id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ steps.upload.outputs.artifact-id }}
+        run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT"
