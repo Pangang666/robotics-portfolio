@@ -58,9 +58,7 @@ jobs:
           <button onclick="location.replace(location.pathname+'?t='+Date.now()+location.hash)">重新访问</button></main></html>
           HTML
           cp public/index.html public/404.html
-          printf 'User-agent: *
-Disallow: /
-' > public/robots.txt
+          printf 'User-agent: *\nDisallow: /\n' > public/robots.txt
           if [[ "$MODE" == '开放' ]]; then
             cp -R gallery/site/. "$target/"
             cp -R gallery/content/videos "$target/videos"
